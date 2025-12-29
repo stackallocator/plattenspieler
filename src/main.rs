@@ -1,3 +1,4 @@
+use audiotags::Tag;
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind},
     execute,
@@ -5,7 +6,7 @@ use crossterm::{
 };
 use ratatui::{
     prelude::*,
-    widgets::{Block, Borders, List, ListItem, ListState},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink};
 use std::{
@@ -20,6 +21,25 @@ struct App {
     state: ListState,
     stream: OutputStream,
     current_sink: Option<Sink>,
+    current_metadata: Metadata,
+
+    show_info_box: bool,
+}
+
+struct Metadata {
+    name: String,
+    album: String,
+    artist: String,
+}
+
+impl Default for Metadata {
+    fn default() -> Self {
+        Metadata {
+            name: "No data".to_string(),
+            album: "No data".to_string(),
+            artist: "No data".to_string(),
+        }
+    }
 }
 
 impl App {
@@ -40,6 +60,8 @@ impl App {
             state,
             stream,
             current_sink: None,
+            current_metadata: Metadata::default(),
+            show_info_box: false,
         })
     }
 
@@ -81,6 +103,17 @@ impl App {
                 Err(_) => return,
             };
 
+            match Tag::default().read_from_path(path) {
+                Ok(t) => {
+                    self.current_metadata = Metadata {
+                        name: t.title().unwrap().to_string(),
+                        album: t.album().unwrap().title.to_string(),
+                        artist: t.artist().unwrap().to_string(),
+                    }
+                }
+                Err(_) => self.current_metadata = Metadata::default(),
+            }
+
             let source = match Decoder::try_from(file) {
                 Ok(s) => s,
                 Err(_) => return,
@@ -94,6 +127,11 @@ impl App {
 
     fn stop_music(&mut self) {
         self.current_sink = None;
+        self.current_metadata = Metadata::default();
+    }
+
+    fn show_info(&mut self) {
+        self.show_info_box = !self.show_info_box;
     }
 }
 
@@ -121,6 +159,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
                 KeyCode::Char('s') => app.stop_music(),
 
+                KeyCode::Char('i') => app.show_info(),
+
                 _ => {}
             }
         }
@@ -142,21 +182,47 @@ fn ui(frame: &mut Frame, app: &mut App) {
         .map(|filename| ListItem::new(filename.as_str()))
         .collect();
 
-    let title = if app
-        .current_sink
-        .as_ref()
-        .map(|s| !s.empty())
-        .unwrap_or(false)
-    {
-        " Plattenspieler (Playing) - Press 's' to stop "
-    } else {
-        " Plattenspieler (Stopped) "
-    };
-
     let list = List::new(items)
-        .block(Block::default().borders(Borders::ALL).title(title))
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED))
-        .highlight_symbol(">> ");
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" Plattenspieler "),
+        )
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
 
     frame.render_stateful_widget(list, area, &mut app.state);
+
+    if app.show_info_box {
+        let block = Block::bordered().title(" Song Info ");
+        let text = format!(
+            "Name: {}\nAlbum: {}\nArist: {}",
+            app.current_metadata.name, app.current_metadata.album, app.current_metadata.artist
+        );
+        let paragraph = Paragraph::new(text).block(block).wrap(Wrap { trim: true });
+
+        let area = centered_rect(60, 20, area);
+
+        frame.render_widget(Clear, area);
+        frame.render_widget(paragraph, area);
+    }
+}
+
+fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
+    let popup_layout = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Percentage(percent_y),
+            Constraint::Percentage((100 - percent_y) / 2),
+        ])
+        .split(r);
+
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(percent_x),
+            Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(popup_layout[1])[1]
 }
